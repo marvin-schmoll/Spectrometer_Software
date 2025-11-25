@@ -4,7 +4,7 @@ from tkinter import messagebox, filedialog
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 import matplotlib.pyplot as plt
 import seabreeze.spectrometers as sb
-import avaspec_driver._avs_py as avs
+import labdevices.spectrometer.avantes._avs_py as avs
 import numpy as np
 import threading
 import queue
@@ -15,6 +15,8 @@ import os
 
 import Stage_Interface
  
+
+
 class SpectrometerApp:
     def __init__(self, root):
         self.root = root
@@ -25,7 +27,7 @@ class SpectrometerApp:
         
         # Initialize Ocean Optics spectrometer
         try:
-            #raise ValueError('lol')    #TODO: Implement a better way to switch between spectrometers
+            # raise ValueError('lol')    #TODO: Implement a better way to switch between spectrometers
             self.devices = sb.list_devices()
             if not self.devices:
                 raise ValueError("No Ocean Optics spectrometer found.")
@@ -39,7 +41,7 @@ class SpectrometerApp:
                 avs.AVS_Init()
                 self.devices = avs.AVS_GetList()
                 self.active_spec_handle = avs.AVS_Activate(self.devices[0])
-                avs.set_measure_params(self.active_spec_handle, 100, 1) # Set integration time in ms and averages
+                avs.set_measure_params(self.active_spec_handle, 100, 1)  # Set integration time in ms and averages
                 avs.AVS_Measure(self.active_spec_handle)
                 self.spec_type = "AVANTES"
                 
@@ -77,6 +79,7 @@ class SpectrometerApp:
             self.wavelengths = avs.AVS_GetLambda(self.active_spec_handle)
         if self.spec_type == "DEMO":
             self.wavelengths = np.arange(1000)
+
         self.fig, self.ax = plt.subplots()
         self.line, = self.ax.plot([], [], 'k-', label="Live Spectrum", lw=0.8, zorder=10)  # Higher zorder for live spectrum
         self.ax.set_xlim(self.wavelengths[0], self.wavelengths[-1])
@@ -150,7 +153,7 @@ class SpectrometerApp:
         self.scan_start_entry.bind("<Return>", self.calculate_step_number)
         
         self.scan_stop_label = ttk.Label(self.scan_frame, text="Stop position:")
-        self.scan_stop_label.pack(side=tk.LEFT, padx=[20,5])
+        self.scan_stop_label.pack(side=tk.LEFT, padx=[20, 5])
         
         self.scan_stop_var = tk.StringVar(value="11")
         self.scan_stop_entry = ttk.Entry(self.scan_frame, textvariable=self.scan_stop_var, width=10)
@@ -158,15 +161,26 @@ class SpectrometerApp:
         self.scan_stop_entry.bind("<Return>", self.calculate_step_number)
         
         self.scan_step_label = ttk.Label(self.scan_frame, text="Step size:")
-        self.scan_step_label.pack(side=tk.LEFT, padx=[20,5])
+        self.scan_step_label.pack(side=tk.LEFT, padx=[20, 5])
         
         self.scan_step_var = tk.StringVar(value="0.01")
         self.scan_step_entry = ttk.Entry(self.scan_frame, textvariable=self.scan_step_var, width=10)
         self.scan_step_entry.pack(side=tk.LEFT, padx=2)
         self.scan_step_entry.bind("<Return>", self.calculate_step_number)
-        
+
+        # NEW: wait time between steps (in seconds)
+        self.scan_wait_label = ttk.Label(self.scan_frame, text="Wait per step (s):")
+        self.scan_wait_label.pack(side=tk.LEFT, padx=[20, 5])
+
+        self.scan_wait_var = tk.StringVar(value="0.2")  # default 0.2 s
+        self.scan_wait_entry = ttk.Entry(self.scan_frame, textvariable=self.scan_wait_var, width=10)
+        self.scan_wait_entry.pack(side=tk.LEFT, padx=2)
+
+        # Store numeric wait value (seconds)
+        self.step_wait_seconds = 0.2
+
         self.scan_step_number_label = ttk.Label(self.scan_frame, text="100 Steps", foreground="blue")
-        self.scan_step_number_label.pack(side=tk.LEFT, padx=[20,5])
+        self.scan_step_number_label.pack(side=tk.LEFT, padx=[20, 5])
         
         # Acquisition control
         acquisition_frame = ttk.Frame(control_frame)
@@ -325,17 +339,17 @@ class SpectrometerApp:
                     time.sleep(0.1)  # Wait briefly before checking again
                     continue
                 
-                if self.spec_type == "OCEAN_OPTICS": # Read spectrum of Ocean Optics
+                if self.spec_type == "OCEAN_OPTICS":  # Read spectrum of Ocean Optics
                     spectrum = self.spectrometer.spectrum()
                     wavelengths = spectrum[0]
                     intensities = spectrum[1]
                 
-                if self.spec_type == "AVANTES": # Read spectrum of Avaspec
+                if self.spec_type == "AVANTES":  # Read spectrum of Avaspec
                     spectrum = avs.get_spectrum(self.active_spec_handle)
                     wavelengths = self.wavelengths
                     intensities = spectrum[1]
                 
-                if self.spec_type == "DEMO": # Output noise
+                if self.spec_type == "DEMO":  # Output noise
                     wavelengths = self.wavelengths
                     intensities = np.random.rand(1000) * self.demo_integration_time
                     
@@ -369,7 +383,7 @@ class SpectrometerApp:
                     self.data_queue.queue.clear()
                 self.data_queue.put((wavelengths, intensities, timestamp))
 
-                time.sleep(0.01) # TODO: Can this be even faster?
+                time.sleep(0.01)  # TODO: Can this be even faster?
             except sb.SeaBreezeError as e:
                 print(f"Spectrometer error: {e}")
                 messagebox.showerror("Spectrometer Error", f"Spectrometer error occurred: {e}")
@@ -406,7 +420,6 @@ class SpectrometerApp:
             self.pause_button.config(text="Restart")
             print("Spectrum acquisition paused.")
 
-
     def toggle_acquisition(self):
         if self.acquiring:
             self.acquiring = False
@@ -438,8 +451,9 @@ class SpectrometerApp:
             messagebox.showerror("Save Error", f"Failed to save data: {e}")
     
     def save_current_spectrum(self):
-        '''Open a savefile dialogue to save the current spectrum'''
-        file_path = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[("Text files", "*.txt"), ("All files", "*.*")])
+        """Open a savefile dialogue to save the current spectrum"""
+        file_path = filedialog.asksaveasfilename(defaultextension=".txt",
+                                                 filetypes=[("Text files", "*.txt"), ("All files", "*.*")])
         if not file_path:
             return  # User canceled the save dialog
 
@@ -457,11 +471,12 @@ class SpectrometerApp:
         except Exception as e:
             print(f"Error saving spectrum: {e}")
             messagebox.showerror("Save Error", f"An error occurred while saving the spectrum: {e}")
-        pass # TODO!
+        pass  # TODO!
 
     def browse_file(self):
-        '''Open a file dialog to select a file path'''
-        file_path = filedialog.asksaveasfilename(defaultextension=".h5", filetypes=[("HDF5 files", "*.h5"), ("All files", "*.*")])
+        """Open a file dialog to select a file path"""
+        file_path = filedialog.asksaveasfilename(defaultextension=".h5",
+                                                 filetypes=[("HDF5 files", "*.h5"), ("All files", "*.*")])
         if file_path:
             self.filepath_var.set(file_path)
             
@@ -484,15 +499,27 @@ class SpectrometerApp:
         stop = float(self.scan_stop_var.get())
         step = float(self.scan_step_var.get())
         if start > stop:  # for reverse scans
-            step=-step
+            step = -step
         self.stage_steps = np.arange(start, stop, step)
-        self.scan_step_number_label.config(text=(str(len(self.stage_steps))+' Steps'))
+        self.scan_step_number_label.config(text=(str(len(self.stage_steps)) + ' Steps'))
     
     def start_frog_scan(self):
         self.acquired_spectra = []  # Reset acquired spectra list
         self.timestamps = []
         self.stage_values = []
         print('Performing FROG scan...')
+
+        # Read wait time from GUI (main thread)
+        try:
+            wait_s = float(self.scan_wait_var.get())
+            if wait_s < 0:
+                raise ValueError("Wait time must be non-negative")
+            self.step_wait_seconds = wait_s
+        except ValueError as e:
+            messagebox.showerror("Invalid wait time",
+                                 f"Please enter a valid non-negative number of seconds.\n\n{e}")
+            return
+
         self.acquire_button.config(state="disabled")
         self.acquiring_label.config(text="Acquiring FROG scan")
         self.calculate_step_number()
@@ -503,7 +530,7 @@ class SpectrometerApp:
     def frog_scan_loop(self):
         n_steps = len(self.stage_steps)
         for p, position in enumerate(self.stage_steps):
-            self.scan_step_number_label.config(text=f"step {p}/{n_steps}" ,foreground="red")
+            self.scan_step_number_label.config(text=f"step {p}/{n_steps}", foreground="red")
             self.stage.move_absolute(self.motor_number, str(position))
             while True:
                 try:
@@ -512,11 +539,14 @@ class SpectrometerApp:
                 except Exception as e:
                     print(f"Exception in checking motion status: {str(e)}")
                 time.sleep(0.05)
-            time.sleep(0.2) # wait 200ms after stop before acquiring spectrum
+
+            # Wait user-defined time (seconds) after motion stop before acquiring spectrum
+            time.sleep(self.step_wait_seconds)
+
             self.request_frog_spectrum.set()
             while self.request_frog_spectrum.is_set():
                 time.sleep(0.05)
-        self.scan_step_number_label.config(text=f"step {n_steps}/{n_steps}" ,foreground="blue")
+        self.scan_step_number_label.config(text=f"step {n_steps}/{n_steps}", foreground="blue")
         self.save_spectra()
         time.sleep(2)
         self.calculate_step_number()
